@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="ca">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ESP32-C3 BLE Control</title>
+
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#2563eb">
+    <link rel="apple-touch-icon" href="icon-192.png">
+
+    <style>
+        * { box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; padding: 20px; background: #f4f4f9; max-width: 600px; margin: auto; color: #333; }
+        h2 { text-align: center; color: #1e293b; margin-bottom: 20px; }
+        .card { background: white; padding: 18px; margin-bottom: 15px; border-radius: 12px; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); }
+        .card h3 { margin-top: 0; font-size: 1.1em; color: #475569; border-bottom: 1px solid #e2e8f0; padding-bottom: 8px; }
+        .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+        .box { background: #f1f5f9; padding: 15px; border-radius: 8px; text-align: center; border: 1px solid #e2e8f0; }
+        .box-title { font-size: 0.85em; color: #64748b; font-weight: bold; margin-bottom: 5px; }
+        .box-value { font-size: 1.5em; font-weight: bold; color: #0f172a; }
+        .unit { font-size: 0.7em; color: #64748b; margin-left: 2px; }
+        button { padding: 12px; background: #2563eb; color: white; border: none; border-radius: 8px; cursor: pointer; width: 100%; font-size: 1em; font-weight: 600; }
+        button.btn-off { background: #ef4444; }
+        button.btn-on { background: #22c55e; }
+        input[type=range] { width: 100%; margin-top: 8px; accent-color: #2563eb; }
+        .slider-label { display: flex; justify-content: space-between; font-weight: 600; font-size: 0.95em; }
+    </style>
+</head>
+<body>
+
+    <h2>ESP32-C3 Zero Controller</h2>
+    <button id="connectBtn" onclick="connectBLE()">Connectar per Bluetooth</button>
+
+    <div class="card" style="margin-top: 15px;">
+        <h3>Entrades Analògiques (0 - 15 V)</h3>
+        <div class="grid">
+            <div class="box">
+                <div class="box-title">GP0</div>
+                <div class="box-value"><span id="valA0">0.00</span><span class="unit">V</span></div>
+            </div>
+            <div class="box">
+                <div class="box-title">GP1</div>
+                <div class="box-value"><span id="valA1">0.00</span><span class="unit">V</span></div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card">
+        <h3>Entrades Digitals</h3>
+        <div class="grid">
+            <div class="box">
+                <div class="box-title">GP7</div>
+                <div class="box-value" id="valD0">OFF</div>
+            </div>
+            <div class="box">
+                <div class="box-title">GP8</div>
+                <div class="box-value" id="valD1">OFF</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card">
+        <h3>Sortides Analògiques (PWM 0-255)</h3>
+        <div style="margin-bottom: 15px;">
+            <div class="slider-label"><span>GP2:</span><span id="lblPwm0">0</span></div>
+            <input type="range" min="0" max="255" value="0" oninput="sendCmd('PWM0:' + this.value); document.getElementById('lblPwm0').innerText=this.value;">
+        </div>
+        <div>
+            <div class="slider-label"><span>GP3:</span><span id="lblPwm1">0</span></div>
+            <input type="range" min="0" max="255" value="0" oninput="sendCmd('PWM1:' + this.value); document.getElementById('lblPwm1').innerText=this.value;">
+        </div>
+    </div>
+
+    <div class="card">
+        <h3>Sortides Digitals</h3>
+        <div class="grid">
+            <button id="btnOut0" class="btn-off" onclick="toggleOut(0)">GP9: OFF</button>
+            <button id="btnOut1" class="btn-off" onclick="toggleOut(1)">GP10: OFF</button>
+        </div>
+    </div>
+
+<script>
+const serviceUuid = "4fafc201-1fb5-459e-8fcc-c5c9c331914b";
+const characteristicUuid = "beb5483e-36e1-4688-b7f5-ea07361b26a8";
+let bleCharacteristic;
+let stateOut0 = false, stateOut1 = false;
+
+// Registrar el Service Worker
+if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js')
+            .then(reg => console.log('SW registrat:', reg.scope))
+            .catch(err => console.error('Error registrant SW:', err));
+    });
+}
+
+async function connectBLE() {
+    try {
+        const device = await navigator.bluetooth.requestDevice({
+            filters: [{ name: 'ESP32-C3-IO-Controller' }],
+            optionalServices: [serviceUuid]
+        });
+        const server = await device.gatt.connect();
+        const service = await server.getPrimaryService(serviceUuid);
+        bleCharacteristic = await service.getCharacteristic(characteristicUuid);
+        
+        await bleCharacteristic.startNotifications();
+        bleCharacteristic.addEventListener('characteristicvaluechanged', handleNotifications);
+        
+        const btn = document.getElementById('connectBtn');
+        btn.innerText = "Connectat";
+        btn.style.background = "#22c55e";
+    } catch (error) {
+        console.error("Error BLE:", error);
+    }
+}
+
+function handleNotifications(event) {
+    const value = new TextDecoder().decode(event.target.value);
+    try {
+        const data = JSON.parse(value);
+        
+        // Conversió d'ADC (0-4095) a Volts (0-15V)
+        const v0 = ((data.a0 / 4095.0) * 15.0).toFixed(2);
+        const v1 = ((data.a1 / 4095.0) * 15.0).toFixed(2);
+
+        document.getElementById('valA0').innerText = v0;
+        document.getElementById('valA1').innerText = v1;
+        
+        document.getElementById('valD0').innerText = data.d0 ? "HIGH" : "LOW";
+        document.getElementById('valD0').style.color = data.d0 ? "#22c55e" : "#64748b";
+        
+        document.getElementById('valD1').innerText = data.d1 ? "HIGH" : "LOW";
+        document.getElementById('valD1').style.color = data.d1 ? "#22c55e" : "#64748b";
+    } catch(e) {
+        console.error("Error descodificant JSON", e);
+    }
+}
+
+async function sendCmd(cmd) {
+    if (bleCharacteristic) {
+        const encoder = new TextEncoder();
+        await bleCharacteristic.writeValue(encoder.encode(cmd));
+    }
+}
+
+function toggleOut(pin) {
+    if (pin === 0) {
+        stateOut0 = !stateOut0;
+        sendCmd('OUT0:' + (stateOut0 ? '1' : '0'));
+        const btn = document.getElementById('btnOut0');
+        btn.innerText = 'GP9: ' + (stateOut0 ? 'ON' : 'OFF');
+        btn.className = stateOut0 ? 'btn-on' : 'btn-off';
+    } else {
+        stateOut1 = !stateOut1;
+        sendCmd('OUT1:' + (stateOut1 ? '1' : '0'));
+        const btn = document.getElementById('btnOut1');
+        btn.innerText = 'GP10: ' + (stateOut1 ? 'ON' : 'OFF');
+        btn.className = stateOut1 ? 'btn-on' : 'btn-off';
+    }
+}
+</script>
+</body>
+</html>
