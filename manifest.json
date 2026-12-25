@@ -1,6 +1,6 @@
 {
-  "name": "ESP32-C3 BLE Control",
-  "short_name": "ESP32 BLE",
+  "name": "IO-Control",
+  "short_name": "IO-Control",
   "start_url": "./index.html",
   "display": "standalone",
   "background_color": "#f4f4f9",
